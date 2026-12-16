@@ -2,7 +2,7 @@
 
 namespace WonderWp\Component\API\Traits;
 
-use WonderWp\Component\API\ApiConnection;
+use WonderWp\Component\API\Connection\ApiConnection;
 
 trait HasApiConnection
 {

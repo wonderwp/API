@@ -3,6 +3,8 @@
 namespace WonderWp\Component\API\Requesters;
 
 use Throwable;
+use WonderWp\Component\API\Response\ApiResponse;
+use WonderWp\Component\API\Traits\HasApiConnection;
 use WpOrg\Requests\Utility\CaseInsensitiveDictionary;
 use function WonderWp\Functions\array_merge_recursive_distinct;
 
@@ -21,7 +23,9 @@ abstract class ApiRequester implements ApiRequesterInterface
             //Set the default request arguments
             $computedArgs = [
                 "headers" => $requestHeaders,
-                "method" => $method
+                "method" => $method,
+                // The API key travels in a header: never forward it to another host on redirect.
+                "redirection" => 0,
             ];
             $requestArgs = array_merge_recursive_distinct($computedArgs, $requestArgs);
 
@@ -44,13 +48,14 @@ abstract class ApiRequester implements ApiRequesterInterface
                 if (!is_int($responseErrorCode)) {
                     $responseErrorCode = 500;
                 }
-                throw new ImportException($response->get_error_message(), $responseErrorCode);
+                throw new ApiRequestException($response->get_error_message(), $responseErrorCode);
             }
 
             $code = wp_remote_retrieve_response_code($response);
             if (!str_starts_with((string)$code, '2')) {
                 $msg = wp_remote_retrieve_response_message($response);
-                throw new ImportException(sprintf('Invalid response code [%s] %s for request %s', $code, $msg, $url), $code);
+                // No query string in the message: it may carry tokens or personal data.
+                throw new ApiRequestException(sprintf('Invalid response code [%s] %s for %s', $code, $msg, strtok($url, '?')), (int) $code);
             }
 
             $body = wp_remote_retrieve_body($response);
@@ -75,7 +80,7 @@ abstract class ApiRequester implements ApiRequesterInterface
                     $errorCode = json_last_error();
                     $errorMsg .= ' Json decode problem : ' . json_last_error_msg();
                 }
-                throw new ImportException($errorMsg, $errorCode);
+                throw new ApiRequestException($errorMsg, $errorCode);
             }
 
             $response = new ApiResponse();
