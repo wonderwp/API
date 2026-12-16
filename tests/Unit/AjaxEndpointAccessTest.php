@@ -46,6 +46,23 @@ final class AjaxEndpointAccessTest extends TestCase
         $this->assertFalse(WpHookSpy::hasAction('wp_ajax_nopriv_AjaxApiService.notAnEndpoint'));
     }
 
+    /**
+     * enableErrors(), inherited from AbstractApiService, is kept as a normal protected method
+     * (real client code calls it directly). It carries no #[WPAjaxEndpoint], so it stays
+     * callable but is not exposed as an admin-ajax action, same as any other unattributed method.
+     */
+    public function testEnableErrorsStaysCallableButIsNotExposedAsAjax(): void
+    {
+        $service = new AjaxApiService();
+        $service->registerEndpoints();
+
+        $this->assertFalse(WpHookSpy::hasAction('wp_ajax_AjaxApiService.enableErrors'));
+        $this->assertFalse(WpHookSpy::hasAction('wp_ajax_nopriv_AjaxApiService.enableErrors'));
+
+        $method = new \ReflectionMethod($service, 'enableErrors');
+        $method->invoke($service);
+    }
+
     public function testInvalidNonceBlocksTheCallAndDies403(): void
     {
         $service = new AjaxApiService();
