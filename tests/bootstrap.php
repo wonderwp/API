@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+if (PHP_SAPI !== 'cli') {
+    exit;
+}
+
 $candidates = [
     dirname(__DIR__, 3) . '/autoload.php',
     dirname(__DIR__) . '/vendor/autoload.php',
@@ -20,8 +24,6 @@ if ($autoload === null) {
     exit(1);
 }
 
-// PluginSkeleton is not a direct dependency of api/service; stub it for isolated runs.
-require_once __DIR__ . '/stub-plugin-skeleton.php';
 require_once $autoload;
 require_once __DIR__ . '/stub-wordpress.php';
 
