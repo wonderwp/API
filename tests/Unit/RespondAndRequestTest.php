@@ -41,15 +41,53 @@ final class RespondAndRequestTest extends TestCase
     public function testRespondShouldReturnResultInstance(): void
     {
         $result = new Result(200);
-        $this->assertSame($result, $this->apiService->respond($result, ''));
+        ob_start();
+        $returned = $this->apiService->respond($result, '');
+        ob_end_clean();
+        $this->assertSame($result, $returned);
+    }
+
+    public function testRespondSendsTheRealHttpStatus(): void
+    {
+        $result = new Result(403);
+        ob_start();
+        $this->apiService->respond($result, 'json');
+        ob_get_clean();
+
+        $this->assertSame(403, WpHookSpy::statusHeader());
     }
 
     public function testRespondJsonEchoesResult(): void
     {
-        $result = new Result(200);
+        $result = new Result(200, ['msg' => 'ok']);
         ob_start();
         $this->apiService->respond($result, 'json');
         $output = ob_get_clean();
-        $this->assertSame((string) $result, $output);
+
+        $this->assertSame($result->jsonSerialize(), json_decode($output, true));
+    }
+
+    public function testRespondEscapesHtmlInJson(): void
+    {
+        $result = new Result(200, ['msg' => '<img src=x onerror=alert(1)>']);
+        ob_start();
+        $this->apiService->respond($result, 'json');
+        $output = ob_get_clean();
+
+        $this->assertStringNotContainsString('<img', $output);
+        $this->assertStringNotContainsString('>', $output);
+        $decoded = json_decode($output, true);
+        $this->assertSame('<img src=x onerror=alert(1)>', $decoded['data']['msg']);
+    }
+
+    public function testRespondSurvivesInvalidUtf8(): void
+    {
+        $result = new Result(200, ['msg' => "invalid utf8: \xB1\x31"]);
+        ob_start();
+        $this->apiService->respond($result, 'json');
+        $output = ob_get_clean();
+
+        $this->assertNotSame('', $output);
+        $this->assertNotNull(json_decode($output, true));
     }
 }
