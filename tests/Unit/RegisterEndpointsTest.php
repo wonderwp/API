@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 use WonderWp\Component\API\Tests\Fixtures\AttributeApiService;
 use WonderWp\Component\API\Tests\Fixtures\DefaultPermissionApiService;
 use WonderWp\Component\API\Tests\Fixtures\DeniedPermissionApiService;
+use WonderWp\Component\API\Tests\Fixtures\EmptyPermissionApiService;
+use WonderWp\Component\API\Tests\Fixtures\ListOfEndpointsApiService;
 use WonderWp\Component\API\Tests\Fixtures\MissingNamespaceApiService;
 
 final class RegisterEndpointsTest extends TestCase
@@ -41,7 +43,7 @@ final class RegisterEndpointsTest extends TestCase
         $this->assertSame([$service, 'overriddenNamespace'], $route['args']['callback']);
     }
 
-    public function testMissingPermissionCallbackDefaultsToReturnTrue(): void
+    public function testMissingPermissionCallbackDeniesAndWarns(): void
     {
         $service = new DefaultPermissionApiService();
         $service->registerEndpoints();
@@ -49,7 +51,30 @@ final class RegisterEndpointsTest extends TestCase
 
         $route = $this->findRoute('wwp-perm/v1', '/open');
         $this->assertNotNull($route);
-        $this->assertSame('__return_true', $route['args']['permission_callback']);
+        $this->assertSame('__return_false', $route['args']['permission_callback']);
+        $this->assertNotEmpty(WpHookSpy::doingItWrong());
+    }
+
+    public function testEmptyPermissionCallbackDenies(): void
+    {
+        $service = new EmptyPermissionApiService();
+        $service->registerEndpoints();
+        WpHookSpy::fire('rest_api_init');
+
+        $route = $this->findRoute('wwp-empty-perm/v1', '/open');
+        $this->assertNotNull($route);
+        $this->assertSame('__return_false', $route['args']['permission_callback']);
+        $this->assertNotEmpty(WpHookSpy::doingItWrong());
+    }
+
+    public function testListOfEndpointsIsNotRegistered(): void
+    {
+        $service = new ListOfEndpointsApiService();
+        $service->registerEndpoints();
+        WpHookSpy::fire('rest_api_init');
+
+        $this->assertNull($this->findRoute('wwp-list/v1', '/secret'));
+        $this->assertNotEmpty(WpHookSpy::doingItWrong());
     }
 
     public function testPermissionCallbackCanDenyRequest(): void
@@ -64,43 +89,46 @@ final class RegisterEndpointsTest extends TestCase
         $this->assertFalse(call_user_func($route['args']['permission_callback']));
     }
 
-    public function testMissingNamespaceThrowsWhenRestApiInitFires(): void
+    public function testMissingNamespaceIsNotRegisteredAndWarns(): void
     {
         $service = new MissingNamespaceApiService();
         $service->registerEndpoints();
-
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Missing namespace');
         WpHookSpy::fire('rest_api_init');
+
+        $this->assertNull($this->findRouteByUrl('/no-ns'));
+        $this->assertNotEmpty(WpHookSpy::doingItWrong());
     }
 
-    public function testMethodWithoutAttributeRegistersAdminAjaxHooks(): void
+    public function testMethodWithoutAnyAttributeIsNotExposed(): void
     {
         $service = new AttributeApiService();
         $service->registerEndpoints();
 
-        $this->assertNotEmpty(WpHookSpy::actions('wp_ajax_AttributeApiService.adminOnly'));
-        $this->assertNotEmpty(WpHookSpy::actions('wp_ajax_nopriv_AttributeApiService.adminOnly'));
+        $this->assertFalse(WpHookSpy::hasAction('wp_ajax_AttributeApiService.adminOnly'));
+        $this->assertFalse(WpHookSpy::hasAction('wp_ajax_nopriv_AttributeApiService.adminOnly'));
         $this->assertNull($this->findRouteByUrl('/from-docblock'));
     }
 
-    public function testDocblockAnnotationIsIgnoredForRestRegistration(): void
+    public function testDocblockAnnotationIsIgnoredAndNotExposedAsAjax(): void
     {
         $service = new AttributeApiService();
         $service->registerEndpoints();
         WpHookSpy::fire('rest_api_init');
 
         $this->assertNull($this->findRouteByUrl('/from-docblock'));
-        $this->assertNotEmpty(WpHookSpy::actions('wp_ajax_AttributeApiService.docblockOnly'));
+        $this->assertFalse(WpHookSpy::hasAction('wp_ajax_AttributeApiService.docblockOnly'));
+        $this->assertFalse(WpHookSpy::hasAction('wp_ajax_nopriv_AttributeApiService.docblockOnly'));
+        $this->assertNotEmpty(WpHookSpy::doingItWrong());
     }
 
-    public function testRegisterEndpointsReturnsPublicMethods(): void
+    public function testRegisterEndpointsReturnsOnlyRegisteredEndpoints(): void
     {
         $service = new AttributeApiService();
         $methods = $service->registerEndpoints();
 
         $this->assertContains('ping', $methods);
-        $this->assertContains('adminOnly', $methods);
+        $this->assertNotContains('adminOnly', $methods);
+        $this->assertNotContains('docblockOnly', $methods);
         $this->assertNotContains('registerEndpoints', $methods);
     }
 
