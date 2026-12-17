@@ -30,29 +30,56 @@ abstract class AbstractApiService extends AbstractService implements ApiServiceI
 
         $registered = [];
         foreach ($this->listEndPoints() as $method) {
-            $reflectionMethod = $reflection->getMethod($method);
-            $restAttribute    = $this->readAttribute($reflectionMethod, WPApiEndpoint::class);
-            $ajaxAttribute     = $this->readAttribute($reflectionMethod, WPAjaxEndpoint::class);
-
-            if ($restAttribute !== null) {
-                $this->registerWPApiEndpoint($apiNamespaceAttribute, $restAttribute, $method);
-                $registered[] = $method;
-            } elseif ($this->hasLegacyEndpointDocblock($reflectionMethod)) {
-                // Never expose a former REST handler as an admin-ajax action: it would lose its permission_callback.
-                _doing_it_wrong(
-                    static::class . '::' . $method,
-                    'The @WPApiEndpoint docblock annotation is no longer read: use the #[WPApiEndpoint] attribute. This method is not exposed.',
-                    '2.0.0'
-                );
-            } elseif ($ajaxAttribute !== null && $reflectionMethod->isPublic() && !$reflectionMethod->isStatic()) {
-                $this->registerAdminEndpoint($className, $method, $ajaxAttribute);
+            if ($this->registerEndpointMethod($reflection, $apiNamespaceAttribute, $className, $method)) {
                 $registered[] = $method;
             }
-            // Any other method (no attribute, protected/private, static, a REST permission/validation
-            // callback, or a method inherited from the framework) is not exposed anywhere.
         }
 
         return $registered;
+    }
+
+    /**
+     * Reads one method's attributes and registers it as a REST route or an admin-ajax action accordingly.
+     *
+     * @return bool Whether the method was registered somewhere.
+     */
+    private function registerEndpointMethod(\ReflectionClass $reflection, ?WPApiNamespace $apiNamespaceAttribute, string $className, string $method): bool
+    {
+        $reflectionMethod = $reflection->getMethod($method);
+        $restAttribute    = $this->readAttribute($reflectionMethod, WPApiEndpoint::class);
+        $ajaxAttribute    = $this->readAttribute($reflectionMethod, WPAjaxEndpoint::class);
+
+        if ($restAttribute !== null) {
+            $this->registerWPApiEndpoint($apiNamespaceAttribute, $restAttribute, $method);
+
+            return true;
+        }
+
+        if ($this->hasLegacyEndpointDocblock($reflectionMethod)) {
+            // Never expose a former REST handler as an admin-ajax action: it would lose its permission_callback.
+            $this->warnLegacyEndpointDocblock($method);
+
+            return false;
+        }
+
+        if ($ajaxAttribute !== null && $reflectionMethod->isPublic() && !$reflectionMethod->isStatic()) {
+            $this->registerAdminEndpoint($className, $method, $ajaxAttribute);
+
+            return true;
+        }
+
+        // Any other method (no attribute, protected/private, static, a REST permission/validation
+        // callback, or a method inherited from the framework) is not exposed anywhere.
+        return false;
+    }
+
+    private function warnLegacyEndpointDocblock(string $method): void
+    {
+        _doing_it_wrong(
+            static::class . '::' . $method,
+            'The @WPApiEndpoint docblock annotation is no longer read: use the #[WPApiEndpoint] attribute. This method is not exposed.',
+            '2.0.0'
+        );
     }
 
     /**
@@ -171,19 +198,8 @@ abstract class AbstractApiService extends AbstractService implements ApiServiceI
     protected function registerWPApiEndpoint(?WPApiNamespace $apiNamespaceAttribute, WPApiEndpoint $apiEndpointAttribute, $method)
     {
         add_action('rest_api_init', function () use ($apiNamespaceAttribute, $apiEndpointAttribute, $method) {
-            $namespace = '';
-
-            if ($apiEndpointAttribute->namespace) {
-                $namespace = $apiEndpointAttribute->namespace;
-            } elseif ($apiNamespaceAttribute && $apiNamespaceAttribute->namespace) {
-                $namespace = $apiNamespaceAttribute->namespace;
-            } else {
-                _doing_it_wrong(
-                    static::class . '::' . $method,
-                    'WPApiEndpoint has no namespace (neither on the method nor on the class via #[WPApiNamespace]). The route is not registered.',
-                    '2.0.0'
-                );
-
+            $namespace = $this->resolveApiNamespace($apiNamespaceAttribute, $apiEndpointAttribute, $method);
+            if ($namespace === null) {
                 return;
             }
 
@@ -192,13 +208,7 @@ abstract class AbstractApiService extends AbstractService implements ApiServiceI
 
             $computedArgs = $this->recursiveBuildCallable($apiEndpointAttribute->args);
 
-            if (array_filter(array_keys($computedArgs), 'is_int') !== []) {
-                _doing_it_wrong(
-                    static::class . '::' . $method,
-                    'WPApiEndpoint args must describe a single endpoint, not a list of endpoints. The route is not registered.',
-                    '2.0.0'
-                );
-
+            if (!$this->validateSingleEndpointArgs($computedArgs, $method)) {
                 return;
             }
 
@@ -207,6 +217,46 @@ abstract class AbstractApiService extends AbstractService implements ApiServiceI
 
             register_rest_route($namespaceAndVersion, $apiEndpointAttribute->url, $computedArgs);
         });
+    }
+
+    /**
+     * The method's own namespace wins, then the class's #[WPApiNamespace]. Logs and returns null if neither is set.
+     */
+    private function resolveApiNamespace(?WPApiNamespace $apiNamespaceAttribute, WPApiEndpoint $apiEndpointAttribute, string $method): ?string
+    {
+        if ($apiEndpointAttribute->namespace) {
+            return $apiEndpointAttribute->namespace;
+        }
+
+        if ($apiNamespaceAttribute && $apiNamespaceAttribute->namespace) {
+            return $apiNamespaceAttribute->namespace;
+        }
+
+        _doing_it_wrong(
+            static::class . '::' . $method,
+            'WPApiEndpoint has no namespace (neither on the method nor on the class via #[WPApiNamespace]). The route is not registered.',
+            '2.0.0'
+        );
+
+        return null;
+    }
+
+    /**
+     * WPApiEndpoint args must describe a single endpoint (an associative array), not a list of endpoints.
+     */
+    private function validateSingleEndpointArgs(array $computedArgs, string $method): bool
+    {
+        if (array_filter(array_keys($computedArgs), 'is_int') !== []) {
+            _doing_it_wrong(
+                static::class . '::' . $method,
+                'WPApiEndpoint args must describe a single endpoint, not a list of endpoints. The route is not registered.',
+                '2.0.0'
+            );
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
